@@ -365,28 +365,27 @@
      ========================================================= */
   function openAppointmentSheet({ date, startTime, appointment }) {
     const isEdit = Boolean(appointment);
-    const firstService = state.services[0] || {
-      id: null,
-      name: 'Классика',
-      duration_min: 120,
-      price: 700
-    };
 
     const initial = isEdit
       ? { ...appointment }
       : {
           date: date || state.selectedDate,
-          start_time: startTime || '10:00',
-          service_id: firstService.id || '',
-          service_name: firstService.name,
-          duration_min: firstService.duration_min,
-          price: firstService.price,
+          start_time: startTime || '',
+          service_id: '',
+          service_name: '',
+          duration_min: '',
+          price: '',
           client_name: '',
           client_contact: '',
           description: '',
           notes: '',
           status: 'pending'
         };
+
+    const hasServiceInList = Boolean(
+      initial.service_id && state.services.some((s) => s.id === initial.service_id)
+    );
+    const hasLegacyService = Boolean(isEdit && !hasServiceInList && initial.service_name);
 
     // Собираем уникальных прошлых клиентов для быстрой подсказки имени и автоподстановки контакта
     const clientContactMap = {};
@@ -406,15 +405,19 @@
       )
       .join('');
 
+    const legacyServiceOption = hasLegacyService
+      ? `<option value="__legacy__" selected>${Utils.escapeHtml(initial.service_name)}</option>`
+      : '';
+
     const html = `
-      <form id="appt-form" class="stack-md">
+      <form id="appt-form" class="stack-md" novalidate>
         <div class="field-row">
           <div class="field">
             <label class="field-label" for="appt-date">Дата</label>
             <input id="appt-date" class="input num" type="date" value="${Utils.escapeHtml(initial.date)}" required>
           </div>
           <div class="field">
-            <label class="field-label" for="appt-time">Время начала</label>
+            <label class="field-label" for="appt-time">Время начала <span class="req-star" aria-hidden="true">*</span></label>
             <input id="appt-time" class="input num" type="time" value="${Utils.escapeHtml(initial.start_time)}" required>
           </div>
         </div>
@@ -422,25 +425,27 @@
         <div id="appt-overlap-box" class="overlap-banner" hidden></div>
 
         <div class="field">
-          <label class="field-label" for="appt-service">Процедура</label>
-          <select id="appt-service" class="select">
+          <label class="field-label" for="appt-service">Процедура <span class="req-star" aria-hidden="true">*</span></label>
+          <select id="appt-service" class="select" required>
+            <option value="" ${!hasServiceInList && !hasLegacyService ? 'selected' : ''}>— Выберите процедуру —</option>
             ${serviceOptions}
+            ${legacyServiceOption}
           </select>
         </div>
 
         <div class="field-row">
           <div class="field">
             <label class="field-label" for="appt-duration">Длительность (мин)</label>
-            <input id="appt-duration" class="input num" type="number" min="15" step="5" value="${initial.duration_min}" required>
+            <input id="appt-duration" class="input num" type="number" min="15" step="5" value="${initial.duration_min}" placeholder="120" required>
           </div>
           <div class="field">
             <label class="field-label" for="appt-price">Стоимость (грн)</label>
-            <input id="appt-price" class="input num" type="number" min="0" step="10" value="${initial.price}" required>
+            <input id="appt-price" class="input num" type="number" min="0" step="10" value="${initial.price}" placeholder="700" required>
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="appt-client">Имя клиента</label>
+          <label class="field-label" for="appt-client">Имя клиента <span class="req-star" aria-hidden="true">*</span></label>
           <input id="appt-client" class="input" type="text" list="clients-datalist" value="${Utils.escapeHtml(initial.client_name)}" placeholder="Например, Анна" required>
           <datalist id="clients-datalist">
             ${clientNames.map((n) => `<option value="${Utils.escapeHtml(n)}">`).join('')}
@@ -477,6 +482,8 @@
             : ''
         }
 
+        <div id="appt-validation-error" class="form-error" role="alert" hidden></div>
+
         <button type="submit" id="appt-save-btn" class="btn btn-primary btn-lg">
           ${isEdit ? 'Сохранить изменения' : 'Создать запись'}
         </button>
@@ -502,10 +509,20 @@
         const clientInput = bodyEl.querySelector('#appt-client');
         const contactInput = bodyEl.querySelector('#appt-contact');
         const overlapBox = bodyEl.querySelector('#appt-overlap-box');
+        const validationBox = bodyEl.querySelector('#appt-validation-error');
         let selectedStatus = initial.status || 'pending';
 
+        function clearFieldError(el) {
+          el.classList.remove('is-invalid');
+          el.removeAttribute('aria-invalid');
+          if (!form.querySelector('.is-invalid')) {
+            validationBox.hidden = true;
+            validationBox.textContent = '';
+          }
+        }
+
         function refreshOverlapWarning() {
-          if (selectedStatus === 'cancelled') {
+          if (selectedStatus === 'cancelled' || !dateInput.value || !timeInput.value) {
             overlapBox.hidden = true;
             return;
           }
@@ -529,6 +546,9 @@
         }
 
         serviceSelect.addEventListener('change', () => {
+          if (serviceSelect.value) {
+            clearFieldError(serviceSelect);
+          }
           const svc = state.services.find((s) => s.id === serviceSelect.value);
           if (svc) {
             durationInput.value = svc.duration_min;
@@ -539,14 +559,33 @@
 
         clientInput.addEventListener('input', () => {
           const name = clientInput.value.trim();
+          if (name) {
+            clearFieldError(clientInput);
+          }
           if (clientContactMap[name] && !contactInput.value.trim()) {
             contactInput.value = clientContactMap[name];
           }
         });
 
-        [dateInput, timeInput, durationInput].forEach((el) => {
-          el.addEventListener('input', refreshOverlapWarning);
+        timeInput.addEventListener('input', () => {
+          if (timeInput.value.trim()) clearFieldError(timeInput);
+          refreshOverlapWarning();
         });
+        timeInput.addEventListener('change', () => {
+          if (timeInput.value.trim()) clearFieldError(timeInput);
+          refreshOverlapWarning();
+        });
+
+        dateInput.addEventListener('input', () => {
+          if (dateInput.value.trim()) clearFieldError(dateInput);
+          refreshOverlapWarning();
+        });
+        dateInput.addEventListener('change', () => {
+          if (dateInput.value.trim()) clearFieldError(dateInput);
+          refreshOverlapWarning();
+        });
+
+        durationInput.addEventListener('input', refreshOverlapWarning);
 
         bodyEl.querySelectorAll('#appt-status-group .segmented-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -563,26 +602,79 @@
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const saveBtn = bodyEl.querySelector('#appt-save-btn');
-          const svc = state.services.find((s) => s.id === serviceSelect.value);
+          const serviceVal = serviceSelect.value.trim();
+          const svc = state.services.find((s) => s.id === serviceVal);
+          const isServiceValid = Boolean(
+            serviceVal !== '' && (serviceVal === '__legacy__' || svc)
+          );
+          const startTimeVal = timeInput.value.trim();
+          const clientNameVal = clientInput.value.trim();
+          const dateVal = dateInput.value.trim();
+
+          [serviceSelect, timeInput, clientInput, dateInput].forEach((el) => {
+            el.classList.remove('is-invalid');
+            el.removeAttribute('aria-invalid');
+          });
+
+          const missingLabels = [];
+          const invalidEls = [];
+
+          if (!isServiceValid) {
+            missingLabels.push('процедуру');
+            invalidEls.push(serviceSelect);
+          }
+          if (!startTimeVal) {
+            missingLabels.push('время');
+            invalidEls.push(timeInput);
+          }
+          if (!clientNameVal) {
+            missingLabels.push('имя клиента');
+            invalidEls.push(clientInput);
+          }
+          if (!dateVal) {
+            missingLabels.push('дату');
+            invalidEls.push(dateInput);
+          }
+
+          if (invalidEls.length > 0) {
+            invalidEls.forEach((el) => {
+              el.classList.add('is-invalid');
+              el.setAttribute('aria-invalid', 'true');
+            });
+
+            let message;
+            if (missingLabels.length === 1) {
+              message = `Заполните обязательное поле: ${missingLabels[0]}`;
+            } else if (missingLabels.length === 2) {
+              message = `Заполните обязательные поля: ${missingLabels[0]} и ${missingLabels[1]}`;
+            } else {
+              message = `Заполните обязательные поля: ${missingLabels.slice(0, -1).join(', ')} и ${missingLabels[missingLabels.length - 1]}`;
+            }
+
+            validationBox.textContent = message;
+            validationBox.hidden = false;
+            UI.showToast(message, 'error');
+            invalidEls[0].focus();
+            return;
+          }
+
+          validationBox.hidden = true;
+          validationBox.textContent = '';
+
           const payload = {
             user_id: state.user.id,
-            date: dateInput.value,
-            start_time: timeInput.value,
+            date: dateVal,
+            start_time: startTimeVal,
             duration_min: Math.max(15, Number(durationInput.value) || 60),
-            service_id: svc ? svc.id : null,
+            service_id: svc ? svc.id : isEdit ? appointment.service_id : null,
             service_name: svc ? svc.name : initial.service_name || 'Процедура',
-            client_name: clientInput.value.trim(),
+            client_name: clientNameVal,
             client_contact: contactInput.value.trim() || null,
             description: bodyEl.querySelector('#appt-desc').value.trim() || null,
             price: Math.max(0, Math.round(Number(priceInput.value) || 0)),
             notes: bodyEl.querySelector('#appt-notes').value.trim() || null,
             status: selectedStatus
           };
-
-          if (!payload.client_name) {
-            UI.showToast('Укажите имя клиента', 'error');
-            return;
-          }
 
           // При переносе даты или времени сбрасываем флаг отправленного напоминания
           if (
@@ -791,7 +883,7 @@
     container.querySelector('#btn-quick-add-day').addEventListener('click', () => {
       openAppointmentSheet({
         date: state.selectedDate,
-        startTime: selectedSchedule.slots[0] ? selectedSchedule.slots[0].time : state.settings.work_start
+        startTime: selectedSchedule.slots[0] ? selectedSchedule.slots[0].time : ''
       });
     });
 

@@ -586,6 +586,26 @@ body {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.req-star {
+  color: var(--status-full);
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+.input.is-invalid,
+.select.is-invalid,
+.textarea.is-invalid {
+  border-color: var(--status-full);
+  box-shadow: 0 0 0 3px var(--status-full-bg);
+}
+
+.input.is-invalid:focus,
+.select.is-invalid:focus,
+.textarea.is-invalid:focus {
+  border-color: var(--status-full);
+  box-shadow: 0 0 0 3px rgba(217, 38, 74, 0.22);
+}
+
 /* Карточка секции (без вложенных рамок) */
 .card {
   background: var(--surface);
