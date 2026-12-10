@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-10T08:30:11.213Z",
+        "reason": "user requested: warm milky beauty palette with dusty pink and dark graphite accents"
+      }
+    ]
+  }
+}

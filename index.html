@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>LashMe — Планировщик мастера</title>
+
+  <!-- PWA и iOS поддержка -->
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#FAF6F2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="LashMe">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+
+  <!-- Типографика -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="./styles.css">
+
+  <!-- Supabase JS SDK через CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="device-frame">
+    <!-- Экран авторизации -->
+    <section id="auth-screen" class="auth-screen" hidden>
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img src="./icons/icon-192.png" alt="LashMe" class="auth-logo" width="72" height="72">
+          <h1 class="auth-title">LashMe</h1>
+          <p class="auth-subtitle">Рабочий кабинет мастера по наращиванию ресниц</p>
+        </div>
+
+        <div id="config-warning" class="alert-box" hidden>
+          Укажите <code>SUPABASE_URL</code> и <code>SUPABASE_ANON_KEY</code> в файле <code>config.js</code>, чтобы подключить облачную базу данных.
+        </div>
+
+        <form id="auth-form" class="stack-md" novalidate>
+          <div class="field">
+            <label class="field-label" for="auth-email">Электронная почта</label>
+            <input id="auth-email" class="input" type="email" autocomplete="email" placeholder="master@example.com" required>
+          </div>
+          <div class="field">
+            <label class="field-label" for="auth-password">Пароль</label>
+            <input id="auth-password" class="input" type="password" autocomplete="current-password" placeholder="Минимум 6 символов" required minlength="6">
+          </div>
+          <div id="auth-error" class="form-error" hidden></div>
+          <button id="auth-submit-btn" type="submit" class="btn btn-primary btn-lg">Войти в кабинет</button>
+        </form>
+
+        <button id="auth-mode-toggle" type="button" class="btn-link">
+          Нет аккаунта? Зарегистрироваться
+        </button>
+      </div>
+    </section>
+
+    <!-- Основное приложение -->
+    <div id="app-shell" class="app-shell" hidden>
+      <header class="app-header">
+        <div class="header-brand">
+          <img src="./icons/icon-192.png" alt="" class="header-logo" width="32" height="32">
+          <div class="header-titles">
+            <span class="header-wordmark">LashMe</span>
+            <h1 id="header-tab-title" class="header-page-title">Свободные окна</h1>
+          </div>
+        </div>
+        <button id="btn-refresh" type="button" class="icon-btn" aria-label="Обновить данные" title="Обновить данные">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+      </header>
+
+      <main id="main-content" class="main-content">
+        <section id="tab-slots" class="tab-view" aria-label="Окна"></section>
+        <section id="tab-calendar" class="tab-view" aria-label="Календарь" hidden></section>
+        <section id="tab-finance" class="tab-view" aria-label="Финансы" hidden></section>
+        <section id="tab-settings" class="tab-view" aria-label="Настройки" hidden></section>
+      </main>
+
+      <nav id="bottom-nav" class="bottom-nav" aria-label="Основная навигация">
+        <button type="button" class="nav-item is-active" data-tab="slots" aria-current="page">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <polyline points="12 7 12 12 15.5 14"/>
+          </svg>
+          <span>Окна</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="calendar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="17" rx="3"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+          </svg>
+          <span>Календарь</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="finance">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v20"/>
+            <path d="M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+          </svg>
+          <span>Финансы</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="settings">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Выдвижная нижняя шторка (Bottom Sheet) -->
+    <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+    <div id="bottom-sheet" class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+      <div id="sheet-drag-zone" class="sheet-handle-area">
+        <div class="sheet-handle"></div>
+      </div>
+      <div class="sheet-header">
+        <h2 id="sheet-title" class="sheet-title">Запись</h2>
+        <button id="sheet-close-btn" type="button" class="icon-btn" aria-label="Закрыть">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="sheet-body" class="sheet-body"></div>
+    </div>
+
+    <!-- Всплывающие уведомления -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <!-- Скрипты приложения -->
+  <script src="./config.js"></script>
+  <script src="./js/utils.js"></script>
+  <script src="./js/slots.js"></script>
+  <script src="./js/supabase-api.js"></script>
+  <script src="./js/ui.js"></script>
+  <script src="./js/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js').catch((err) => {
+          console.warn('Не удалось зарегистрировать Service Worker:', err);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
