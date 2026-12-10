@@ -25,6 +25,7 @@ create table if not exists public.settings (
   reminder_minutes_before integer not null default 60 check (reminder_minutes_before >= 0),
   timezone text not null default 'Europe/Kyiv',
   last_digest_date text,
+  telegram_chat_id text,
   updated_at timestamptz not null default now()
 );
 

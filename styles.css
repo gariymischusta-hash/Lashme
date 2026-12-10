@@ -1344,6 +1344,58 @@ body {
   border-radius: var(--radius-sm);
 }
 
+.tg-connect-box {
+  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tg-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tg-badge.is-connected {
+  background: var(--status-free-bg);
+  color: var(--status-free);
+}
+
+.tg-badge.is-disconnected {
+  background: var(--status-off-bg);
+  color: var(--status-off);
+}
+
+.tg-manual-details {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+}
+
+.tg-manual-details summary {
+  cursor: pointer;
+  color: var(--ink-muted);
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.tg-manual-details .field {
+  margin-top: 8px;
+}
+
 /* =========================================================
    Bottom Sheet (Выдвижная шторка)
    ========================================================= */

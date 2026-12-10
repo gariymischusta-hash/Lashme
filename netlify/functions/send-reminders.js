@@ -103,10 +103,10 @@ export default async function handler() {
   const supabaseUrl = getEnv('SUPABASE_URL');
   const serviceKey = getEnv('SUPABASE_SERVICE_ROLE_KEY');
   const botToken = getEnv('TELEGRAM_BOT_TOKEN');
-  const chatId = getEnv('TELEGRAM_CHAT_ID');
+  const defaultChatId = getEnv('TELEGRAM_CHAT_ID');
 
-  if (!supabaseUrl || !serviceKey || !botToken || !chatId) {
-    console.error('Не заданы обязательные переменные окружения (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID).');
+  if (!supabaseUrl || !serviceKey || !botToken) {
+    console.error('Не заданы обязательные переменные окружения (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, TELEGRAM_BOT_TOKEN).');
     return Response.json({ ok: false, error: 'Missing environment variables' }, { status: 500 });
   }
 
@@ -117,6 +117,9 @@ export default async function handler() {
     const settingsList = await supabaseRequest(supabaseUrl, serviceKey, 'settings?select=*');
 
     for (const settings of settingsList || []) {
+      const targetChatId = settings.telegram_chat_id || defaultChatId;
+      if (!targetChatId) continue;
+
       const tz = settings.timezone || 'Europe/Kyiv';
       const localNow = getLocalDateTimeParts(tz);
       const reminderBefore = Number(settings.reminder_minutes_before) || 60;
@@ -143,7 +146,7 @@ export default async function handler() {
             contactPart +
             descPart;
 
-          await sendTelegramMessage(botToken, chatId, msg);
+          await sendTelegramMessage(botToken, targetChatId, msg);
           await supabaseRequest(
             supabaseUrl,
             serviceKey,
@@ -178,7 +181,7 @@ export default async function handler() {
             `\n\nВсего записей: <b>${tomorrowAppts.length}</b> · Ожидаемая выручка: <b>${totalSum} грн</b>`;
         }
 
-        await sendTelegramMessage(botToken, chatId, digestText);
+        await sendTelegramMessage(botToken, targetChatId, digestText);
         await supabaseRequest(
           supabaseUrl,
           serviceKey,

@@ -1501,6 +1501,7 @@
     const container = document.getElementById('tab-settings');
     const s = state.settings;
     const workDays = Array.isArray(s.work_days) ? s.work_days : Utils.DEFAULT_SETTINGS.work_days;
+    const isTgConnected = Boolean(s.telegram_chat_id && String(s.telegram_chat_id).trim());
 
     container.innerHTML = `
       <section class="card">
@@ -1573,6 +1574,25 @@
             </div>
           </div>
 
+          <div class="tg-connect-box">
+            <div class="tg-status-row">
+              <span class="field-label">Telegram-напоминания</span>
+              <span class="tg-badge ${isTgConnected ? 'is-connected' : 'is-disconnected'}">
+                ${isTgConnected ? 'Telegram подключён ✅' : 'Не подключён'}
+              </span>
+            </div>
+            <button type="button" id="btn-connect-telegram" class="btn btn-accent btn-lg">
+              Подключить Telegram в 1 клик
+            </button>
+            <details class="tg-manual-details">
+              <summary>Ввести Chat ID вручную (запасной вариант)</summary>
+              <div class="field">
+                <label class="field-label" for="set-tg-chat-id">Telegram Chat ID</label>
+                <input id="set-tg-chat-id" class="input num" type="text" value="${Utils.escapeHtml(s.telegram_chat_id || '')}" placeholder="Например, 123456789">
+              </div>
+            </details>
+          </div>
+
           <button type="submit" id="btn-save-settings" class="btn btn-primary btn-lg">Сохранить настройки</button>
         </form>
       </section>
@@ -1637,10 +1657,26 @@
       });
     });
 
+    container.querySelector('#btn-connect-telegram').addEventListener('click', () => {
+      const rawBot = (global.LASHME_CONFIG && global.LASHME_CONFIG.TELEGRAM_BOT_USERNAME) || '';
+      const botUsername = String(rawBot).replace(/^@/, '').trim();
+      if (!botUsername) {
+        UI.showToast('Укажите TELEGRAM_BOT_USERNAME в config.js', 'error');
+        return;
+      }
+      if (!state.user || !state.user.id) {
+        UI.showToast('Сначала войдите в аккаунт', 'error');
+        return;
+      }
+      const url = `https://t.me/${encodeURIComponent(botUsername)}?start=${encodeURIComponent(state.user.id)}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
+
     container.querySelector('#settings-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!guardOnlineWrite()) return;
       const saveBtn = container.querySelector('#btn-save-settings');
+      const tgInput = container.querySelector('#set-tg-chat-id');
       const payload = {
         work_days: Array.from(selectedDays).sort((a, b) => a - b),
         work_start: container.querySelector('#set-work-start').value,
@@ -1650,13 +1686,15 @@
         reminder_minutes_before: Math.max(
           5,
           Math.round(Number(container.querySelector('#set-reminder-min').value) || 60)
-        )
+        ),
+        telegram_chat_id: tgInput ? tgInput.value.trim() || null : null
       };
 
       saveBtn.disabled = true;
       try {
         state.settings = await Api.saveSettings(state.user.id, payload);
         saveUserCache(state.user.id);
+        renderSettingsTab();
         UI.showToast('Настройки сохранены', 'success');
       } catch (err) {
         console.error(err);
