@@ -2,10 +2,13 @@
 // Работает по расписанию из netlify.toml (каждые 10 минут)
 
 function getEnv(name) {
+  let val;
   if (typeof Netlify !== 'undefined' && Netlify.env && typeof Netlify.env.get === 'function') {
-    return Netlify.env.get(name);
+    val = Netlify.env.get(name);
+  } else {
+    val = process.env[name];
   }
-  return process.env[name];
+  return typeof val === 'string' ? val.trim() : val;
 }
 
 function getLocalDateTimeParts(timeZone) {
@@ -52,14 +55,21 @@ function escapeHtml(str) {
 }
 
 async function supabaseRequest(url, serviceKey, path, options = {}) {
-  const res = await fetch(`${url}/rest/v1/${path}`, {
+  const baseUrl = String(url).replace(/\/+$/, '');
+  const headers = {
+    apikey: serviceKey,
+    'Content-Type': 'application/json',
+    Prefer: options.prefer || 'return=representation'
+  };
+
+  // Новые секретные ключи Supabase (sb_secret_...) передаются только через apikey, без Authorization: Bearer
+  if (!serviceKey.startsWith('sb_secret_')) {
+    headers.Authorization = `Bearer ${serviceKey}`;
+  }
+
+  const res = await fetch(`${baseUrl}/rest/v1/${path}`, {
     method: options.method || 'GET',
-    headers: {
-      apikey: serviceKey,
-      Authorization: `Bearer ${serviceKey}`,
-      'Content-Type': 'application/json',
-      Prefer: options.prefer || 'return=representation'
-    },
+    headers,
     body: options.body ? JSON.stringify(options.body) : undefined
   });
 
