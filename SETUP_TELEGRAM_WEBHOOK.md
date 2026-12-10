@@ -15,7 +15,7 @@ alter table public.settings
 ---
 
 ## 2. Проверьте настройки и переменные окружения
-1. В файле `config.js` проверьте `TELEGRAM_BOT_USERNAME` (юзернейм бота без `@`, например `'clearflow2026_gm_bot'`).
+1. В файле `config.js` проверьте `TELEGRAM_BOT_USERNAME` (юзернейм бота без `@`, например `'Lashme1987_bot'`).
 2. В панели Netlify (**Site configuration → Environment variables**) должны быть заданы:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`

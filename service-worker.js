@@ -1,5 +1,5 @@
 // Service Worker для офлайн-кэша оболочки приложения LashMe
-const CACHE_NAME = 'lashme-shell-v5';
+const CACHE_NAME = 'lashme-shell-v6';
 
 const APP_SHELL_ASSETS = [
   './',

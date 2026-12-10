@@ -6,5 +6,5 @@ window.LASHME_CONFIG = {
   SUPABASE_URL: 'https://kaxswynwcffkhshufzdi.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_iTh2ay1J4T8AG69Yl7rFmQ_WcjaD6E2',
   // Юзернейм Telegram-бота без @ (публичная настройка, не секрет)
-  TELEGRAM_BOT_USERNAME: 'clearflow2026_gm_bot'
+  TELEGRAM_BOT_USERNAME: 'Lashme1987_bot'
 };
