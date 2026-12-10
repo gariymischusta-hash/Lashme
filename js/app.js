@@ -264,11 +264,17 @@
           `
           : '';
 
+        const badgeClass = day.isDayOff
+          ? 'is-off'
+          : day.slots.length === 0
+            ? 'is-empty'
+            : 'is-available';
+
         return `
           <article class="day-card">
             <div class="day-card-header">
               <h2 class="day-card-title">${Utils.escapeHtml(label)}</h2>
-              <span class="day-slots-count num">${
+              <span class="day-slots-count ${badgeClass} num">${
                 day.isDayOff ? 'Выходной' : `Окон: ${day.slots.length}`
               }</span>
             </div>
@@ -280,16 +286,27 @@
       .join('');
 
     container.innerHTML = `
-      <button type="button" id="btn-copy-stories" class="btn btn-accent btn-lg">
-        Скопировать свободные окна
+      <button type="button" id="btn-copy-stories" class="btn btn-accent btn-copy-cta btn-lg">
+        <svg class="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2.5"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        <span>Скопировать свободные окна</span>
       </button>
       ${daysHtml}
     `;
 
-    container.querySelector('#btn-copy-stories').addEventListener('click', async () => {
+    const copyBtn = container.querySelector('#btn-copy-stories');
+    let copyTimer = null;
+    copyBtn.addEventListener('click', async () => {
       const text = Slots.buildStoriesText(schedules, todayStr);
       const ok = await Utils.copyToClipboard(text);
       if (ok) {
+        copyBtn.classList.add('is-copied');
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => {
+          copyBtn.classList.remove('is-copied');
+        }, 1400);
         UI.showToast('Окна скопированы для Stories / Telegram', 'success');
       } else {
         UI.showToast('Не удалось скопировать текст', 'error');
@@ -300,12 +317,11 @@
   }
 
   function renderAppointmentRow(appt) {
-    const isCancelled = appt.status === 'cancelled';
-    const statusClass = `is-${appt.status}`;
+    const statusClass = `is-${appt.status || 'pending'}`;
     const statusText = STATUS_LABELS[appt.status] || 'Ожидается';
 
     return `
-      <div class="appt-row ${isCancelled ? 'is-cancelled' : ''}" data-action="edit-appt" data-id="${appt.id}" role="button" tabindex="0">
+      <div class="appt-row ${statusClass}" data-action="edit-appt" data-id="${appt.id}" role="button" tabindex="0">
         <div class="appt-main">
           <div class="appt-time-client num">${Utils.escapeHtml(appt.start_time)} · ${Utils.escapeHtml(appt.client_name)}</div>
           <div class="appt-sub">${Utils.escapeHtml(appt.service_name)}${appt.client_contact ? ` · ${Utils.escapeHtml(appt.client_contact)}` : ''}</div>
