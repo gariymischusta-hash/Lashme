@@ -20,12 +20,18 @@
     cancelled: 'Отмена'
   };
 
+  const CACHE_PREFIX = 'lashme_cache_v1_';
+  const LAST_USER_KEY = 'lashme_last_user_v1';
+  const OFFLINE_WRITE_MSG =
+    'Нет подключения к интернету. Сохранение станет доступно, когда появится сеть';
+
   const todayInitial = Utils.formatDateISO(new Date());
   const nowObj = new Date();
 
   const state = {
     user: null,
     isSignUpMode: false,
+    isOffline: !navigator.onLine,
     activeTab: 'slots',
     settings: { ...Utils.DEFAULT_SETTINGS },
     services: [],
@@ -43,16 +49,164 @@
   };
 
   /* =========================================================
+     Офлайн-кэш в localStorage и контроль сети
+     ========================================================= */
+  function saveLastUser(user) {
+    if (!user || !user.id) return;
+    try {
+      localStorage.setItem(
+        LAST_USER_KEY,
+        JSON.stringify({ id: user.id, email: user.email || '' })
+      );
+    } catch (_) {}
+  }
+
+  function readLastUser() {
+    try {
+      const raw = localStorage.getItem(LAST_USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.id ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearLastUser() {
+    try {
+      localStorage.removeItem(LAST_USER_KEY);
+    } catch (_) {}
+  }
+
+  function saveUserCache(userId) {
+    if (!userId) return;
+    try {
+      localStorage.setItem(
+        `${CACHE_PREFIX}${userId}`,
+        JSON.stringify({
+          savedAt: new Date().toISOString(),
+          settings: state.settings,
+          services: state.services,
+          overridesMap: state.overridesMap,
+          appointments: state.appointments,
+          expenses: state.expenses
+        })
+      );
+    } catch (_) {}
+  }
+
+  function readUserCache(userId) {
+    if (!userId) return null;
+    try {
+      const raw = localStorage.getItem(`${CACHE_PREFIX}${userId}`);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function applyCachedData(cached) {
+    if (!cached) return;
+    state.settings = cached.settings || { ...Utils.DEFAULT_SETTINGS };
+    state.services = Array.isArray(cached.services) ? cached.services : [];
+    state.overridesMap =
+      cached.overridesMap && typeof cached.overridesMap === 'object' ? cached.overridesMap : {};
+    state.appointments = Array.isArray(cached.appointments) ? cached.appointments : [];
+    state.expenses = Array.isArray(cached.expenses) ? cached.expenses : [];
+  }
+
+  function setOfflineMode(isOffline) {
+    state.isOffline = Boolean(isOffline);
+    const banner = document.getElementById('offline-banner');
+    if (banner) {
+      banner.hidden = !state.isOffline;
+    }
+  }
+
+  function isNetworkError(err) {
+    if (!navigator.onLine) return true;
+    if (!err) return false;
+    const msg = String(err.message || err).toLowerCase();
+    return (
+      err.name === 'TypeError' ||
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('load failed') ||
+      msg.includes('network') ||
+      msg.includes('нет подключения')
+    );
+  }
+
+  function guardOnlineWrite() {
+    if (!navigator.onLine || state.isOffline) {
+      setOfflineMode(true);
+      UI.showToast(OFFLINE_WRITE_MSG, 'error');
+      return false;
+    }
+    return true;
+  }
+
+  function enterOfflineApp(user, cached) {
+    state.user = user;
+    document.getElementById('auth-screen').hidden = true;
+    document.getElementById('app-shell').hidden = false;
+    applyCachedData(cached);
+    setOfflineMode(true);
+    renderActiveTab();
+  }
+
+  /* =========================================================
      Инициализация и авторизация
      ========================================================= */
+  function bindNetworkEvents() {
+    window.addEventListener('offline', () => {
+      setOfflineMode(true);
+    });
+
+    window.addEventListener('online', async () => {
+      const wasOffline = state.isOffline;
+      setOfflineMode(false);
+      if (state.user) {
+        await loadAllData({ notifyOnRestore: wasOffline });
+      } else {
+        try {
+          const session = await Api.getSession();
+          if (session && session.user) {
+            await enterApp(session.user);
+          }
+        } catch (_) {}
+      }
+    });
+  }
+
   async function init() {
     bindAuthEvents();
     bindNavEvents();
+    bindNetworkEvents();
+    setOfflineMode(!navigator.onLine);
 
     const configWarning = document.getElementById('config-warning');
     if (!Api.isConfigured()) {
       configWarning.hidden = false;
       showAuthScreen();
+      return;
+    }
+
+    if (!navigator.onLine) {
+      let offlineUser = null;
+      try {
+        const session = await Api.getSession();
+        if (session && session.user) offlineUser = session.user;
+      } catch (_) {}
+      if (!offlineUser) offlineUser = readLastUser();
+
+      const cached = offlineUser ? readUserCache(offlineUser.id) : null;
+      if (offlineUser && cached) {
+        enterOfflineApp(offlineUser, cached);
+      } else {
+        showAuthScreen();
+      }
       return;
     }
 
@@ -69,15 +223,21 @@
           if (!state.user || state.user.id !== nextSession.user.id) {
             await enterApp(nextSession.user);
           }
-        } else {
+        } else if (navigator.onLine) {
           state.user = null;
           showAuthScreen();
         }
       });
     } catch (err) {
       console.error(err);
-      showAuthScreen();
-      UI.showToast(err.message || 'Ошибка подключения к Supabase', 'error');
+      const lastUser = readLastUser();
+      const cached = lastUser ? readUserCache(lastUser.id) : null;
+      if (isNetworkError(err) && lastUser && cached) {
+        enterOfflineApp(lastUser, cached);
+      } else {
+        showAuthScreen();
+        UI.showToast(err.message || 'Ошибка подключения к Supabase', 'error');
+      }
     }
   }
 
@@ -88,13 +248,30 @@
 
   async function enterApp(user) {
     state.user = user;
+    saveLastUser(user);
     document.getElementById('auth-screen').hidden = true;
     document.getElementById('app-shell').hidden = false;
+
+    const cached = readUserCache(user.id);
+    if (cached) {
+      applyCachedData(cached);
+      renderActiveTab();
+    }
+
     await loadAllData();
   }
 
-  async function loadAllData() {
+  async function loadAllData({ notifyOnRestore = false } = {}) {
     if (!state.user) return;
+
+    if (!navigator.onLine) {
+      const cached = readUserCache(state.user.id);
+      if (cached) applyCachedData(cached);
+      setOfflineMode(true);
+      renderActiveTab();
+      return;
+    }
+
     const refreshBtn = document.getElementById('btn-refresh');
     refreshBtn.classList.add('is-spinning');
     try {
@@ -104,10 +281,22 @@
       state.overridesMap = data.overridesMap;
       state.appointments = data.appointments;
       state.expenses = data.expenses;
+      saveUserCache(state.user.id);
+      setOfflineMode(false);
       renderActiveTab();
+      if (notifyOnRestore) {
+        UI.showToast('Соединение восстановлено — данные обновлены', 'success');
+      }
     } catch (err) {
       console.error(err);
-      UI.showToast('Не удалось загрузить данные', 'error');
+      if (isNetworkError(err)) {
+        const cached = readUserCache(state.user.id);
+        if (cached) applyCachedData(cached);
+        setOfflineMode(true);
+        renderActiveTab();
+      } else {
+        UI.showToast('Не удалось загрузить данные', 'error');
+      }
     } finally {
       refreshBtn.classList.remove('is-spinning');
     }
@@ -134,6 +323,12 @@
 
       if (!Api.isConfigured()) {
         errorBox.textContent = 'Сначала заполните config.js ключами Supabase.';
+        errorBox.hidden = false;
+        return;
+      }
+
+      if (!navigator.onLine) {
+        errorBox.textContent = 'Нет подключения к интернету. Для входа требуется сеть.';
         errorBox.hidden = false;
         return;
       }
@@ -177,11 +372,19 @@
       });
     });
 
-    document.getElementById('btn-refresh').addEventListener('click', loadAllData);
+    document.getElementById('btn-refresh').addEventListener('click', () => {
+      if (!navigator.onLine) {
+        setOfflineMode(true);
+        UI.showToast('Нет подключения к интернету — показаны данные из кэша', 'error');
+        return;
+      }
+      loadAllData();
+    });
   }
 
   function switchTab(tab) {
     state.activeTab = tab;
+    if (!navigator.onLine) setOfflineMode(true);
     document.getElementById('header-tab-title').textContent = TAB_TITLES[tab] || 'LashMe';
 
     document.querySelectorAll('#bottom-nav .nav-item').forEach((btn) => {
@@ -382,10 +585,39 @@
           status: 'pending'
         };
 
-    const hasServiceInList = Boolean(
-      initial.service_id && state.services.some((s) => s.id === initial.service_id)
-    );
-    const hasLegacyService = Boolean(isEdit && !hasServiceInList && initial.service_name);
+    // Определяем выбранные услуги (включая комплекс через « + » и устаревшие названия)
+    const selectedServiceIds = [];
+    const legacyServices = [];
+
+    if (isEdit) {
+      const parts = String(initial.service_name || '')
+        .split(' + ')
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      for (const part of parts) {
+        const match = state.services.find(
+          (s) => s.name.trim().toLowerCase() === part.toLowerCase()
+        );
+        if (match) {
+          if (!selectedServiceIds.includes(match.id)) {
+            selectedServiceIds.push(match.id);
+          }
+        } else if (!legacyServices.includes(part)) {
+          legacyServices.push(part);
+        }
+      }
+
+      if (selectedServiceIds.length === 0 && initial.service_id) {
+        const byId = state.services.find((s) => s.id === initial.service_id);
+        if (byId) {
+          selectedServiceIds.push(byId.id);
+          legacyServices.length = 0;
+        }
+      }
+    }
+
+    const activeLegacyNames = [...legacyServices];
 
     // Собираем уникальных прошлых клиентов для быстрой подсказки имени и автоподстановки контакта
     const clientContactMap = {};
@@ -396,18 +628,41 @@
     }
     const clientNames = Object.keys(clientContactMap).sort((a, b) => a.localeCompare(b, 'ru'));
 
-    const serviceOptions = state.services
+    const serviceChipsHtml = state.services
+      .map((s) => {
+        const isSelected = selectedServiceIds.includes(s.id);
+        return `
+          <button
+            type="button"
+            class="service-chip ${isSelected ? 'is-active' : ''}"
+            data-service-id="${s.id}"
+            aria-pressed="${isSelected ? 'true' : 'false'}"
+          >
+            <span class="service-chip-name">${Utils.escapeHtml(s.name)}</span>
+            <span class="service-chip-meta num">${s.duration_min} мин · ${Utils.formatUAH(s.price)}</span>
+          </button>`;
+      })
+      .join('');
+
+    const legacyChipsHtml = legacyServices
       .map(
-        (s) => `
-        <option value="${s.id}" ${s.id === initial.service_id ? 'selected' : ''}>
-          ${Utils.escapeHtml(s.name)} (${s.duration_min} мин · ${Utils.formatUAH(s.price)})
-        </option>`
+        (name) => `
+          <button
+            type="button"
+            class="service-chip is-active"
+            data-legacy-name="${Utils.escapeHtml(name)}"
+            aria-pressed="true"
+          >
+            <span class="service-chip-name">${Utils.escapeHtml(name)}</span>
+            <span class="service-chip-meta">Сохранённая услуга</span>
+          </button>`
       )
       .join('');
 
-    const legacyServiceOption = hasLegacyService
-      ? `<option value="__legacy__" selected>${Utils.escapeHtml(initial.service_name)}</option>`
-      : '';
+    const pickerContentHtml =
+      serviceChipsHtml || legacyChipsHtml
+        ? `${serviceChipsHtml}${legacyChipsHtml}`
+        : '<p class="muted-text">Добавьте процедуры во вкладке «Настройки»</p>';
 
     const html = `
       <form id="appt-form" class="stack-md" novalidate>
@@ -425,12 +680,11 @@
         <div id="appt-overlap-box" class="overlap-banner" hidden></div>
 
         <div class="field">
-          <label class="field-label" for="appt-service">Процедура <span class="req-star" aria-hidden="true">*</span></label>
-          <select id="appt-service" class="select" required>
-            <option value="" ${!hasServiceInList && !hasLegacyService ? 'selected' : ''}>— Выберите процедуру —</option>
-            ${serviceOptions}
-            ${legacyServiceOption}
-          </select>
+          <span id="appt-services-label" class="field-label">Процедуры <span class="req-star" aria-hidden="true">*</span></span>
+          <div id="appt-services-picker" class="service-chips" role="group" aria-labelledby="appt-services-label" tabindex="-1">
+            ${pickerContentHtml}
+          </div>
+          <div id="appt-services-summary" class="service-summary num" hidden></div>
         </div>
 
         <div class="field-row">
@@ -503,7 +757,8 @@
         const form = bodyEl.querySelector('#appt-form');
         const dateInput = bodyEl.querySelector('#appt-date');
         const timeInput = bodyEl.querySelector('#appt-time');
-        const serviceSelect = bodyEl.querySelector('#appt-service');
+        const servicesPicker = bodyEl.querySelector('#appt-services-picker');
+        const servicesSummary = bodyEl.querySelector('#appt-services-summary');
         const durationInput = bodyEl.querySelector('#appt-duration');
         const priceInput = bodyEl.querySelector('#appt-price');
         const clientInput = bodyEl.querySelector('#appt-client');
@@ -518,6 +773,25 @@
           if (!form.querySelector('.is-invalid')) {
             validationBox.hidden = true;
             validationBox.textContent = '';
+          }
+        }
+
+        function getSelectedItems() {
+          const services = selectedServiceIds
+            .map((id) => state.services.find((s) => s.id === id))
+            .filter(Boolean);
+          const names = [...services.map((s) => s.name), ...activeLegacyNames];
+          return { services, legacy: activeLegacyNames, names };
+        }
+
+        function updateServicesSummary() {
+          const { names } = getSelectedItems();
+          if (names.length > 0) {
+            servicesSummary.textContent = `Выбрано (${names.length}): ${names.join(' + ')}`;
+            servicesSummary.hidden = false;
+          } else {
+            servicesSummary.textContent = '';
+            servicesSummary.hidden = true;
           }
         }
 
@@ -545,16 +819,56 @@
           }
         }
 
-        serviceSelect.addEventListener('change', () => {
-          if (serviceSelect.value) {
-            clearFieldError(serviceSelect);
-          }
-          const svc = state.services.find((s) => s.id === serviceSelect.value);
-          if (svc) {
-            durationInput.value = svc.duration_min;
-            priceInput.value = svc.price;
+        servicesPicker.querySelectorAll('.service-chip').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            const svcId = chip.getAttribute('data-service-id');
+            const legacyName = chip.getAttribute('data-legacy-name');
+            let isNowActive = false;
+
+            if (svcId) {
+              const idx = selectedServiceIds.indexOf(svcId);
+              if (idx >= 0) {
+                selectedServiceIds.splice(idx, 1);
+                isNowActive = false;
+              } else {
+                selectedServiceIds.push(svcId);
+                isNowActive = true;
+              }
+            } else if (legacyName) {
+              const idx = activeLegacyNames.indexOf(legacyName);
+              if (idx >= 0) {
+                activeLegacyNames.splice(idx, 1);
+                isNowActive = false;
+              } else {
+                activeLegacyNames.push(legacyName);
+                isNowActive = true;
+              }
+            }
+
+            chip.classList.toggle('is-active', isNowActive);
+            chip.setAttribute('aria-pressed', isNowActive ? 'true' : 'false');
+
+            const { services, names } = getSelectedItems();
+            if (services.length > 0) {
+              const totalDuration = services.reduce(
+                (sum, s) => sum + (Number(s.duration_min) || 0),
+                0
+              );
+              const totalPrice = services.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
+              durationInput.value = totalDuration;
+              priceInput.value = totalPrice;
+            } else if (names.length === 0) {
+              durationInput.value = '';
+              priceInput.value = '';
+            }
+
+            if (names.length > 0) {
+              clearFieldError(servicesPicker);
+            }
+
+            updateServicesSummary();
             refreshOverlapWarning();
-          }
+          });
         });
 
         clientInput.addEventListener('input', () => {
@@ -597,21 +911,19 @@
           });
         });
 
+        updateServicesSummary();
         refreshOverlapWarning();
 
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const saveBtn = bodyEl.querySelector('#appt-save-btn');
-          const serviceVal = serviceSelect.value.trim();
-          const svc = state.services.find((s) => s.id === serviceVal);
-          const isServiceValid = Boolean(
-            serviceVal !== '' && (serviceVal === '__legacy__' || svc)
-          );
+          const { services, names } = getSelectedItems();
+          const isServiceValid = names.length > 0;
           const startTimeVal = timeInput.value.trim();
           const clientNameVal = clientInput.value.trim();
           const dateVal = dateInput.value.trim();
 
-          [serviceSelect, timeInput, clientInput, dateInput].forEach((el) => {
+          [servicesPicker, timeInput, clientInput, dateInput].forEach((el) => {
             el.classList.remove('is-invalid');
             el.removeAttribute('aria-invalid');
           });
@@ -621,7 +933,7 @@
 
           if (!isServiceValid) {
             missingLabels.push('процедуру');
-            invalidEls.push(serviceSelect);
+            invalidEls.push(servicesPicker);
           }
           if (!startTimeVal) {
             missingLabels.push('время');
@@ -661,13 +973,15 @@
           validationBox.hidden = true;
           validationBox.textContent = '';
 
+          if (!guardOnlineWrite()) return;
+
           const payload = {
             user_id: state.user.id,
             date: dateVal,
             start_time: startTimeVal,
             duration_min: Math.max(15, Number(durationInput.value) || 60),
-            service_id: svc ? svc.id : isEdit ? appointment.service_id : null,
-            service_name: svc ? svc.name : initial.service_name || 'Процедура',
+            service_id: services.length > 0 ? services[0].id : isEdit ? appointment.service_id : null,
+            service_name: names.join(' + '),
             client_name: clientNameVal,
             client_contact: contactInput.value.trim() || null,
             description: bodyEl.querySelector('#appt-desc').value.trim() || null,
@@ -692,12 +1006,18 @@
             } else {
               state.appointments.push(saved);
             }
+            saveUserCache(state.user.id);
             UI.closeSheet();
             renderActiveTab();
             UI.showToast(isEdit ? 'Запись обновлена' : 'Запись создана', 'success');
           } catch (err) {
             console.error(err);
-            UI.showToast('Ошибка сохранения записи', 'error');
+            if (isNetworkError(err)) {
+              setOfflineMode(true);
+              UI.showToast(OFFLINE_WRITE_MSG, 'error');
+            } else {
+              UI.showToast('Ошибка сохранения записи', 'error');
+            }
           } finally {
             saveBtn.disabled = false;
           }
@@ -706,16 +1026,23 @@
         const deleteBtn = bodyEl.querySelector('#appt-delete-btn');
         if (deleteBtn) {
           deleteBtn.addEventListener('click', async () => {
+            if (!guardOnlineWrite()) return;
             deleteBtn.disabled = true;
             try {
               await Api.deleteAppointment(appointment.id);
               state.appointments = state.appointments.filter((a) => a.id !== appointment.id);
+              saveUserCache(state.user.id);
               UI.closeSheet();
               renderActiveTab();
               UI.showToast('Запись удалена', 'success');
             } catch (err) {
               console.error(err);
-              UI.showToast('Не удалось удалить запись', 'error');
+              if (isNetworkError(err)) {
+                setOfflineMode(true);
+                UI.showToast(OFFLINE_WRITE_MSG, 'error');
+              } else {
+                UI.showToast('Не удалось удалить запись', 'error');
+              }
               deleteBtn.disabled = false;
             }
           });
@@ -889,15 +1216,25 @@
 
     container.querySelector('#toggle-day-off').addEventListener('change', async (e) => {
       const isOff = e.target.checked;
+      if (!guardOnlineWrite()) {
+        e.target.checked = !isOff;
+        return;
+      }
       try {
         const saved = await Api.toggleDayOverride(state.user.id, state.selectedDate, isOff);
         state.overridesMap[state.selectedDate] = saved;
+        saveUserCache(state.user.id);
         renderCalendarTab();
         UI.showToast(isOff ? 'День отмечен как выходной' : 'День сделан рабочим', 'success');
       } catch (err) {
         console.error(err);
         e.target.checked = !isOff;
-        UI.showToast('Не удалось обновить статус дня', 'error');
+        if (isNetworkError(err)) {
+          setOfflineMode(true);
+          UI.showToast(OFFLINE_WRITE_MSG, 'error');
+        } else {
+          UI.showToast('Не удалось обновить статус дня', 'error');
+        }
       }
     });
 
@@ -1104,6 +1441,8 @@
         return;
       }
 
+      if (!guardOnlineWrite()) return;
+
       const submitBtn = container.querySelector('#exp-submit-btn');
       submitBtn.disabled = true;
       try {
@@ -1115,27 +1454,40 @@
           comment: comment || null
         });
         state.expenses.unshift(created);
+        saveUserCache(state.user.id);
         renderFinanceTab();
         UI.showToast('Расход добавлен', 'success');
       } catch (err) {
         console.error(err);
-        UI.showToast('Не удалось добавить расход', 'error');
+        if (isNetworkError(err)) {
+          setOfflineMode(true);
+          UI.showToast(OFFLINE_WRITE_MSG, 'error');
+        } else {
+          UI.showToast('Не удалось добавить расход', 'error');
+        }
         submitBtn.disabled = false;
       }
     });
 
     container.querySelectorAll('[data-delete-expense]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (!guardOnlineWrite()) return;
         const id = btn.getAttribute('data-delete-expense');
         btn.disabled = true;
         try {
           await Api.deleteExpense(id);
           state.expenses = state.expenses.filter((ex) => ex.id !== id);
+          saveUserCache(state.user.id);
           renderFinanceTab();
           UI.showToast('Расход удалён', 'success');
         } catch (err) {
           console.error(err);
-          UI.showToast('Не удалось удалить расход', 'error');
+          if (isNetworkError(err)) {
+            setOfflineMode(true);
+            UI.showToast(OFFLINE_WRITE_MSG, 'error');
+          } else {
+            UI.showToast('Не удалось удалить расход', 'error');
+          }
           btn.disabled = false;
         }
       });
@@ -1249,16 +1601,23 @@
 
     container.querySelectorAll('[data-delete-service]').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (!guardOnlineWrite()) return;
         const id = btn.getAttribute('data-delete-service');
         btn.disabled = true;
         try {
           await Api.deleteService(id);
           state.services = state.services.filter((item) => item.id !== id);
+          saveUserCache(state.user.id);
           renderSettingsTab();
           UI.showToast('Процедура удалена', 'success');
         } catch (err) {
           console.error(err);
-          UI.showToast('Не удалось удалить процедуру', 'error');
+          if (isNetworkError(err)) {
+            setOfflineMode(true);
+            UI.showToast(OFFLINE_WRITE_MSG, 'error');
+          } else {
+            UI.showToast('Не удалось удалить процедуру', 'error');
+          }
           btn.disabled = false;
         }
       });
@@ -1280,6 +1639,7 @@
 
     container.querySelector('#settings-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!guardOnlineWrite()) return;
       const saveBtn = container.querySelector('#btn-save-settings');
       const payload = {
         work_days: Array.from(selectedDays).sort((a, b) => a - b),
@@ -1296,17 +1656,28 @@
       saveBtn.disabled = true;
       try {
         state.settings = await Api.saveSettings(state.user.id, payload);
+        saveUserCache(state.user.id);
         UI.showToast('Настройки сохранены', 'success');
       } catch (err) {
         console.error(err);
-        UI.showToast('Не удалось сохранить настройки', 'error');
+        if (isNetworkError(err)) {
+          setOfflineMode(true);
+          UI.showToast(OFFLINE_WRITE_MSG, 'error');
+        } else {
+          UI.showToast('Не удалось сохранить настройки', 'error');
+        }
       } finally {
         saveBtn.disabled = false;
       }
     });
 
     container.querySelector('#btn-logout').addEventListener('click', async () => {
-      await Api.signOut();
+      clearLastUser();
+      try {
+        await Api.signOut();
+      } catch (_) {}
+      state.user = null;
+      showAuthScreen();
       UI.showToast('Вы вышли из аккаунта');
     });
   }
@@ -1355,6 +1726,8 @@
             return;
           }
 
+          if (!guardOnlineWrite()) return;
+
           saveBtn.disabled = true;
           try {
             const saved = await Api.saveService(payload, isEdit ? service.id : null);
@@ -1363,12 +1736,18 @@
             } else {
               state.services.push(saved);
             }
+            saveUserCache(state.user.id);
             UI.closeSheet();
             renderSettingsTab();
             UI.showToast(isEdit ? 'Процедура обновлена' : 'Процедура добавлена', 'success');
           } catch (err) {
             console.error(err);
-            UI.showToast('Ошибка сохранения процедуры', 'error');
+            if (isNetworkError(err)) {
+              setOfflineMode(true);
+              UI.showToast(OFFLINE_WRITE_MSG, 'error');
+            } else {
+              UI.showToast('Ошибка сохранения процедуры', 'error');
+            }
             saveBtn.disabled = false;
           }
         });

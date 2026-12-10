@@ -1,5 +1,5 @@
 // Service Worker для офлайн-кэша оболочки приложения LashMe
-const CACHE_NAME = 'lashme-shell-v3';
+const CACHE_NAME = 'lashme-shell-v4';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -15,6 +15,12 @@ const APP_SHELL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png'
+];
+
+const CACHEABLE_EXTERNAL_HOSTS = [
+  'cdn.jsdelivr.net',
+  'fonts.googleapis.com',
+  'fonts.gstatic.com'
 ];
 
 self.addEventListener('install', (event) => {
@@ -43,12 +49,49 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Не кэшируем запросы к Supabase и сторонним API
-  if (url.origin !== self.location.origin || url.hostname.includes('supabase.co')) {
+  // Никогда не кэшируем запросы к Supabase
+  if (url.hostname.includes('supabase.co')) {
     return;
   }
 
-  // Стратегия Network-first с fallback в кэш для оболочки приложения
+  // Внешняя статика (Supabase JS SDK и Google Fonts): Cache-first с догрузкой в кэш
+  if (url.origin !== self.location.origin) {
+    if (!CACHEABLE_EXTERNAL_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+      return;
+    }
+
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && (response.ok || response.type === 'opaque')) {
+            const cloned = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, cloned));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // Навигация по страницам: Network-first с мгновенным fallback на index.html
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const cloned = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', cloned));
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+
+  // Локальная статика: Network-first с fallback в кэш
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -59,7 +102,13 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() =>
-        caches.match(request).then((cached) => cached || caches.match('./index.html'))
+        caches.match(request, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
+          if (request.headers.get('accept')?.includes('text/html')) {
+            return caches.match('./index.html');
+          }
+          return Response.error();
+        })
       )
   );
 });
